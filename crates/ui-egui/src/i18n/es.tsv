@@ -4145,3 +4145,8 @@ navigator	Zoom	Zoom
 	There are too many sets: delete one first.	Hay demasiados conjuntos: elimine uno primero.
 	set name	nombre del conjunto
 	{set} (modified)	{set} (modificado)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Soltar para abrir
+	Reading {name}…	Leyendo {name}…
+	Reading {count} files…	Leyendo {count} archivos…

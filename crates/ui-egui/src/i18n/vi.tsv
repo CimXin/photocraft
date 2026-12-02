@@ -3669,3 +3669,9 @@ curves	Smooth	Làm mượt
 	There are too many sets: delete one first.	Có quá nhiều bộ: hãy xóa một bộ trước.
 	set name	tên bộ
 	{set} (modified)	{set} (đã sửa đổi)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Thả để mở
+	Reading {name}…	Đang đọc {name}…
+	Reading {count} files…	Đang đọc {count} tệp…
+	Couldn't open {name}: {error}	Không thể mở {name}: {error}

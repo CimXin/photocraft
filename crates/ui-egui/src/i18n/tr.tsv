@@ -3913,3 +3913,9 @@ cameraData	Lens	Lens
 	There are too many sets: delete one first.	Çok fazla küme var: önce birini silin.
 	set name	küme adı
 	{set} (modified)	{set} (değiştirildi)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Açmak için bırakın
+	Reading {name}…	{name} okunuyor…
+	Reading {count} files…	{count} dosya okunuyor…
+	Couldn't open {name}: {error}	{name} açılamadı: {error}

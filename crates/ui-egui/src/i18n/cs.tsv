@@ -3791,3 +3791,8 @@ navigator	Zoom	Zvětšení
 	There are too many sets: delete one first.	Sad je příliš mnoho: nejprve jednu smažte.
 	set name	název sady
 	{set} (modified)	{set} (změněno)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Přetáhněte sem pro otevření
+	Reading {name}…	Čtení {name}…
+	Reading {count} files…	Čtení souborů: {count}…

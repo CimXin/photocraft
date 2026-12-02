@@ -3153,3 +3153,9 @@ curves	Smooth	Сгладить
 	set name	имя набора
 	{set} (modified)	{set} (изменён)
 	Random	Случайно
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Отпустите, чтобы открыть
+	Reading {name}…	Чтение {name}…
+	Reading {count} files…	Чтение файлов: {count}…
+	Couldn't open {name}: {error}	Не удалось открыть {name}: {error}

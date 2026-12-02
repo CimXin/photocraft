@@ -3185,3 +3185,9 @@ curves	Smooth	Glätten
 	There are too many sets: delete one first.	Zu viele Sätze: Löschen Sie zuerst einen.
 	set name	Name des Satzes
 	{set} (modified)	{set} (geändert)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Zum Öffnen ablegen
+	Reading {name}…	{name} wird gelesen…
+	Reading {count} files…	{count} Dateien werden gelesen…
+	Couldn't open {name}: {error}	{name} konnte nicht geöffnet werden: {error}

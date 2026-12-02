@@ -3973,3 +3973,9 @@ layerLabel	No Color	Sem cor
 	There are too many sets: delete one first.	Há conjuntos demais: exclua um primeiro.
 	set name	nome do conjunto
 	{set} (modified)	{set} (modificado)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Solte para abrir
+	Reading {name}…	Lendo {name}…
+	Reading {count} files…	Lendo {count} arquivos…
+	Couldn't open {name}: {error}	Não foi possível abrir {name}: {error}

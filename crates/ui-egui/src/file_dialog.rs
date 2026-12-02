@@ -26,7 +26,9 @@ use crate::file_open::display_name;
 pub enum FileDialogRequest {
     /// Files to read: several for File › Open, one for a command that reads a file (Place,
     /// scripts, notes, presets). Starts in `initial_dir` (the last-used folder, UI-217-3).
-    Open { multiple: bool, initial_dir: Option<String>, extensions: Option<Vec<String>> },
+    /// `progress`: the web shell shows reading/opening feedback and delivers the bytes on
+    /// [`crate::Inbox`] ([`FileDialogAnswer::Queued`]) instead of in this answer. Desktop ignores it.
+    Open { multiple: bool, initial_dir: Option<String>, extensions: Option<Vec<String>>, progress: bool },
     /// Which folder to read from. Starts in `initial_dir` when available.
     Folder { initial_dir: Option<String> },
     /// Where to write, starting from `suggested` (a file name, or the document's own path).
@@ -49,6 +51,8 @@ pub enum FileDialogAnswer {
     /// No dialog could be shown (on Linux: no desktop portal and no zenity, #3354); the message
     /// says what to install. Reported as an error rather than taken for Cancel.
     Unavailable(String),
+    /// File › Open on the web: the bytes are already on [`crate::Inbox`], with progress.
+    Queued,
 }
 
 /// Hands a dialog's answer to the app and wakes it, from any thread. Dropping it unanswered
@@ -62,6 +66,11 @@ impl FileDialogReply {
     pub fn send(self, answer: Option<FileDialogAnswer>) {
         // Nothing is waiting any more when the app has quit meanwhile.
         let _ = self.tx.send(answer);
+        self.ctx.request_repaint();
+    }
+
+    /// Wake the window without answering, so a long read can show progress first.
+    pub fn wake(&self) {
         self.ctx.request_repaint();
     }
 }
@@ -200,7 +209,7 @@ impl PhotocraftApp {
     ) -> Result<Value, String> {
         let initial_dir = last_used_dir(&self.ui.recent_files);
         let extensions = (!extensions.is_empty()).then(|| extensions.iter().map(|s| (*s).to_string()).collect());
-        self.ask_file(FileDialogRequest::Open { multiple: false, initial_dir, extensions }, move |app, answer| {
+        self.ask_file(FileDialogRequest::Open { multiple: false, initial_dir, extensions, progress: false }, move |app, answer| {
             let (name, bytes) = read_picked(answer)?;
             then(app, name, bytes)
         })
@@ -209,13 +218,15 @@ impl PhotocraftApp {
     /// File › Open: opens every chosen file, reporting each failure (see [`Self::open_paths`]).
     pub fn open_dialog_file(&mut self) -> Result<Value, String> {
         let initial_dir = last_used_dir(&self.ui.recent_files);
-        self.ask_file(FileDialogRequest::Open { multiple: true, initial_dir, extensions: None }, |app, answer| {
+        let progress = self.open_progress();
+        self.ask_file(FileDialogRequest::Open { multiple: true, initial_dir, extensions: None, progress }, |app, answer| {
             match answer {
                 FileDialogAnswer::Paths(paths) => {
                     app.open_paths(&paths);
                 }
                 FileDialogAnswer::Contents(name, bytes) => app.open_contents(vec![(name, bytes)]),
                 FileDialogAnswer::ContentsMany(files) => app.open_contents(files),
+                FileDialogAnswer::Queued => {}
                 FileDialogAnswer::FolderTo(_) => return Err(UNEXPECTED.into()),
                 FileDialogAnswer::SaveTo(_) | FileDialogAnswer::Unavailable(_) => return Err(UNEXPECTED.into()),
             }
@@ -314,7 +325,7 @@ fn read_picked(answer: FileDialogAnswer) -> Result<(String, Vec<u8>), String> {
             let bytes = photocraft_format::read_file(std::path::Path::new(&path)).map_err(|e| format!("{}: {e}", display_name(&path)))?;
             Ok((path, bytes))
         }
-        FileDialogAnswer::FolderTo(_) => Err(UNEXPECTED.into()),
+        FileDialogAnswer::FolderTo(_) | FileDialogAnswer::Queued => Err(UNEXPECTED.into()),
         FileDialogAnswer::SaveTo(_) | FileDialogAnswer::Unavailable(_) => Err(UNEXPECTED.into()),
     }
 }
