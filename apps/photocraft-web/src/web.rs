@@ -7,12 +7,19 @@ use std::sync::{Arc, Mutex};
 use photocraft_codecs::{ChannelLayout, EncodeOptions, Image};
 use photocraft_doc::Document;
 use photocraft_ui_egui::i18n;
+use photocraft_ui_egui::open_feedback::{self, OpenSource};
 use photocraft_ui_egui::served_fonts;
 use photocraft_ui_egui::theme::ThemeKind;
-use photocraft_ui_egui::{FileDialogAnswer, FileDialogRequest, PhotocraftApp, Services};
+use photocraft_ui_egui::{FileDialogAnswer, FileDialogRequest, Inbox, PhotocraftApp, Services};
 use wasm_bindgen::JsCast as _;
 
-type Inbox = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
+/// A drop or File › Open whose bytes could not be read. Shown on the next frame.
+struct ReadFailure {
+    name: String,
+    error: String,
+}
+
+type ReadFailures = Arc<Mutex<Vec<ReadFailure>>>;
 
 /// Everything File › Open reads: PhotoCraft, Photoshop, OpenRaster, Krita and Affinity documents, flat images, and
 /// Photoshop brushes (.abr), gradients (.grd) and swatches (.aco, .ase), which go to the preset libraries.
@@ -79,11 +86,14 @@ pub fn start() {
                 Box::new(move |cc| {
                     PhotocraftApp::setup_context(&cc.egui_ctx, ThemeKind::Pro);
                     let inbox: Inbox = Arc::default();
+                    let reading = open_feedback::ReadingList::default();
+                    let failures: ReadFailures = Arc::default();
                     let served: Served = Arc::default();
                     load_font_manifest(served.clone(), cc.egui_ctx.clone());
                     let (session, warnings) = crate::preset_bridge::session(presets.clone());
                     preset_warnings.extend(warnings);
-                    let mut app = PhotocraftApp::new(session, services(inbox.clone()));
+                    let mut app = PhotocraftApp::new(session, services(inbox.clone(), reading.clone()));
+                    open_feedback::enable(&mut app);
                     if !preset_warnings.is_empty() {
                         photocraft_ui_egui::notices::post(&mut app, i18n::t("Some brush presets could not be loaded"), preset_warnings, true, None);
                     }
@@ -97,7 +107,7 @@ pub fn start() {
                     }
                     let unsaved = Arc::new(AtomicBool::new(false));
                     guard_unload(unsaved.clone());
-                    Ok(Box::new(WebShell { app, inbox, unsaved, served, database, presets }))
+                    Ok(Box::new(WebShell { app, inbox, reading, failures, unsaved, served, database, presets }))
                 }),
             )
             .await;
@@ -226,6 +236,9 @@ async fn fetch_bytes(url: &str, integrity: Option<&str>) -> Result<Vec<u8>, Stri
 struct WebShell {
     app: PhotocraftApp,
     inbox: Inbox,
+    /// Files whose bytes are still being read. The same list [`Services::open_reading`] watches.
+    reading: open_feedback::ReadingList,
+    failures: ReadFailures,
     /// Read by the `beforeunload` listener ([`guard_unload`]).
     unsaved: Arc<AtomicBool>,
     served: Served,
@@ -309,17 +322,45 @@ impl eframe::App for WebShell {
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
         for f in dropped {
             let inbox = self.inbox.clone();
+            let reading = self.reading.clone();
+            let failures = self.failures.clone();
             let ctx = ctx.clone();
+            // Accept before the async read, so this frame can paint "Reading" while the bytes load.
+            let name = f.path().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "dropped".into());
+            let accepted = std::time::Instant::now();
+            open_feedback::log_accepted(OpenSource::Drop, &name);
+            let id = open_feedback::begin_reading(&reading, &name);
             wasm_bindgen_futures::spawn_local(async move {
-                let name = f.path().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "dropped".into());
+                let read_at = std::time::Instant::now();
                 match f.bytes_async().await {
                     Ok(bytes) => {
-                        inbox.lock().unwrap_or_else(|e| e.into_inner()).push((name, bytes));
+                        let read_ms = read_at.elapsed().as_millis();
+                        open_feedback::log_read(&name, bytes.len(), read_ms);
+                        open_feedback::end_reading(&reading, id);
+                        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(open_feedback::DeliveredFile {
+                            name,
+                            bytes,
+                            source: OpenSource::Drop,
+                            accepted,
+                            read_ms,
+                        });
                         ctx.request_repaint();
                     }
-                    Err(e) => log::error!("couldn't read dropped file {name}: {e}"),
+                    Err(e) => {
+                        let read_ms = read_at.elapsed().as_millis();
+                        let total_ms = accepted.elapsed().as_millis();
+                        let error = e;
+                        open_feedback::end_reading(&reading, id);
+                        open_feedback::log_failed_read(&name, read_ms, total_ms, &error);
+                        failures.lock().unwrap_or_else(|err| err.into_inner()).push(ReadFailure { name, error });
+                        ctx.request_repaint();
+                    }
                 }
             });
+        }
+        let failed = std::mem::take(&mut *self.failures.lock().unwrap_or_else(|e| e.into_inner()));
+        for fail in failed {
+            self.app.open_failed(&fail.name, &fail.error);
         }
         self.serve_fonts(ctx);
         self.app.logic(ctx, frame);
@@ -355,7 +396,37 @@ impl eframe::App for WebShell {
     }
 }
 
-fn services(inbox: Inbox) -> Services {
+/// Read File › Open's picks, logging each stage, and queue them for the painted import.
+async fn queue_opened_files(
+    files: Vec<rfd::FileHandle>,
+    inbox: &Inbox,
+    reading: &open_feedback::ReadingList,
+    wake: &photocraft_ui_egui::FileDialogReply,
+) -> Option<FileDialogAnswer> {
+    if files.is_empty() {
+        return None;
+    }
+    for file in files {
+        let name = file.file_name();
+        let accepted = std::time::Instant::now();
+        open_feedback::log_accepted(OpenSource::Open, &name);
+        let id = open_feedback::begin_reading(reading, &name);
+        // Yield to the window before this file's bytes come back, including a fast read.
+        wake.wake();
+        let read_at = std::time::Instant::now();
+        let bytes = file.read().await;
+        let read_ms = read_at.elapsed().as_millis();
+        open_feedback::log_read(&name, bytes.len(), read_ms);
+        open_feedback::end_reading(reading, id);
+        inbox.lock().unwrap_or_else(|e| e.into_inner()).push(open_feedback::DeliveredFile { name, bytes, source: OpenSource::Open, accepted, read_ms });
+        wake.wake();
+    }
+    Some(FileDialogAnswer::Queued)
+}
+
+fn services(inbox: Inbox, reading: open_feedback::ReadingList) -> Services {
+    let dialog_inbox = inbox.clone();
+    let dialog_reading = reading.clone();
     Services {
         screen_pick: screen_color_service(),
         import: Some(Box::new(|name: &str, bytes: &[u8], max_svg_group_depth: usize| {
@@ -364,34 +435,43 @@ fn services(inbox: Inbox) -> Services {
         export: Some(Box::new(|doc: &Document, path: &str, settings: &photocraft_ui_egui::ExportSettings| {
             photocraft_io::export(doc, path, &settings.io_options()).map(|r| (r.bytes, r.warnings)).map_err(|e| e.to_string())
         })),
-        file_dialog: Some(Box::new(|request, _parent, reply| match request {
+        file_dialog: Some(Box::new(move |request, _parent, reply| match request {
             // The browser's file picker hands over the files' contents, not paths. File › Open
-            // asks for several files (`multiple`), each opened in its own tab.
-            FileDialogRequest::Open { multiple, extensions, .. } => wasm_bindgen_futures::spawn_local(async move {
-                let dialog = if let Some(exts) = extensions {
-                    rfd::AsyncFileDialog::new().add_filter("Supported Files", &exts)
-                } else {
-                    rfd::AsyncFileDialog::new().add_filter("All Formats", OPEN_EXTS).add_filter("SVG", SVG_EXTS)
-                };
-                let answer = if multiple {
-                    match dialog.pick_files().await {
-                        Some(picked) if !picked.is_empty() => {
-                            let mut files = Vec::with_capacity(picked.len());
-                            for file in picked {
-                                files.push((file.file_name(), file.read().await));
+            // (`progress`) is read here and opened through the inbox so the window can show
+            // "Reading" / "Opening" before the import runs. Other opens still answer with bytes.
+            FileDialogRequest::Open { multiple, extensions, progress, .. } => {
+                let inbox = dialog_inbox.clone();
+                let reading = dialog_reading.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    let dialog = if let Some(exts) = extensions {
+                        rfd::AsyncFileDialog::new().add_filter("Supported Files", &exts)
+                    } else {
+                        rfd::AsyncFileDialog::new().add_filter("All Formats", OPEN_EXTS).add_filter("SVG", SVG_EXTS)
+                    };
+                    let answer = if progress {
+                        let picked =
+                            if multiple { dialog.pick_files().await.unwrap_or_default() } else { dialog.pick_file().await.into_iter().collect::<Vec<_>>() };
+                        queue_opened_files(picked, &inbox, &reading, &reply).await
+                    } else if multiple {
+                        match dialog.pick_files().await {
+                            Some(picked) if !picked.is_empty() => {
+                                let mut files = Vec::with_capacity(picked.len());
+                                for file in picked {
+                                    files.push((file.file_name(), file.read().await));
+                                }
+                                Some(FileDialogAnswer::ContentsMany(files))
                             }
-                            Some(FileDialogAnswer::ContentsMany(files))
+                            _ => None,
                         }
-                        _ => None,
-                    }
-                } else {
-                    match dialog.pick_file().await {
-                        Some(file) => Some(FileDialogAnswer::Contents(file.file_name(), file.read().await)),
-                        None => None,
-                    }
-                };
-                reply.send(answer);
-            }),
+                    } else {
+                        match dialog.pick_file().await {
+                            Some(file) => Some(FileDialogAnswer::Contents(file.file_name(), file.read().await)),
+                            None => None,
+                        }
+                    };
+                    reply.send(answer);
+                });
+            }
             // Browser folder handles cannot be represented as filesystem paths for engine commands.
             FileDialogRequest::Folder { .. } => reply.send(None),
             // No save dialog on the web: the suggested name becomes the download name.
@@ -406,6 +486,7 @@ fn services(inbox: Inbox) -> Services {
             photocraft_codecs::encode(&img, photocraft_codecs::Format::Png, &EncodeOptions::default()).map_err(|e| e.to_string())
         })),
         inbox: Some(inbox),
+        open_reading: Some(reading),
         // Preferences live in the browser's localStorage.
         load_prefs: Some(Box::new(|| local_storage()?.get_item(PREFS_KEY).ok().flatten())),
         save_prefs: Some(Box::new(|text: &str| local_storage().ok_or("no localStorage")?.set_item(PREFS_KEY, text).map_err(|e| format!("{e:?}")))),

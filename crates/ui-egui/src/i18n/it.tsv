@@ -4304,3 +4304,8 @@ shape	Appearance	Aspetto
 	There are too many sets: delete one first.	Ci sono troppi set: eliminane prima uno.
 	set name	nome del set
 	{set} (modified)	{set} (modificato)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Rilascia per aprire
+	Reading {name}…	Lettura di {name}…
+	Reading {count} files…	Lettura di {count} file…

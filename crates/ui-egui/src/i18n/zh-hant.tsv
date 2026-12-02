@@ -2784,3 +2784,9 @@ curves	Smooth	平滑
 	set name	組合名稱
 	{set} (modified)	{set}（已修改）
 	Random	隨機
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	拖放到此處開啟
+	Reading {name}…	正在讀取 {name}…
+	Reading {count} files…	正在讀取 {count} 個檔案…
+	Couldn't open {name}: {error}	無法開啟 {name}：{error}

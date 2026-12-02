@@ -3781,3 +3781,9 @@ curves	Smooth	Wygładź
 	There are too many sets: delete one first.	Zestawów jest za dużo: najpierw usuń jeden.
 	set name	nazwa zestawu
 	{set} (modified)	{set} (zmieniony)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Upuść, aby otworzyć
+	Reading {name}…	Odczytywanie {name}…
+	Reading {count} files…	Odczytywanie plików: {count}…
+	Couldn't open {name}: {error}	Nie można otworzyć {name}: {error}

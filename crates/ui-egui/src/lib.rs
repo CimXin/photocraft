@@ -146,6 +146,7 @@ pub mod nudge_bundle;
 mod numeric_expression;
 pub mod object_finder;
 mod opacity_keys;
+pub mod open_feedback;
 pub mod open_prompt;
 pub mod outline;
 pub mod paint_mouse;
@@ -379,8 +380,8 @@ pub type EncodePngFn = Box<dyn Fn(u32, u32, &[u8]) -> Result<Vec<u8>, String>>;
 pub type ClipboardSetFn = Box<dyn FnMut(u32, u32, &[u8]) -> Result<(), String>>;
 /// Read an RGBA8 image from the OS clipboard.
 pub type ClipboardGetFn = Box<dyn FnMut() -> Option<(u32, u32, Vec<u8>)>>;
-/// Shared queue of (file name, bytes) delivered asynchronously.
-pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+/// Files the page has finished reading (web drag-and-drop and File › Open). Drained every frame.
+pub type Inbox = std::sync::Arc<std::sync::Mutex<Vec<open_feedback::DeliveredFile>>>;
 /// Read the saved preferences text (`None` when there is none yet).
 pub type LoadTextFn = Box<dyn FnMut() -> Option<String>>;
 /// Persist the preferences text.
@@ -466,8 +467,10 @@ pub struct Services {
     /// Preferences ▸ General ▸ Beep When Done: the platform's default beep, played when a
     /// background job finishes successfully. `None` in the web build (and in tests).
     pub beep: Option<fn()>,
-    /// Files delivered asynchronously (web drag-and-drop): drained every frame.
+    /// Files delivered asynchronously (web drag-and-drop and File › Open): drained every frame.
     pub inbox: Option<Inbox>,
+    /// Names still being read into [`Self::inbox`] (web). Empty when nothing is in flight.
+    pub open_reading: Option<open_feedback::ReadingList>,
     /// OS clipboard images: copies go out, screenshots and images from other apps come in.
     pub clipboard_set_image: Option<ClipboardSetFn>,
     pub clipboard_get_image: Option<ClipboardGetFn>,
@@ -802,6 +805,8 @@ pub struct PhotocraftApp {
     pub background_jobs: bool,
     /// Background job bookkeeping: opening tabs, control replies waiting on a job.
     pub jobs: jobs_ui::JobsUi,
+    /// Browser file-open progress (drag-over, reading, one painted "Opening" frame). Off on desktop.
+    open_feedback: open_feedback::Feedback,
     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
     live_tokens: theme::live::LiveTokens,
 }
@@ -936,6 +941,7 @@ impl PhotocraftApp {
             stylus: Default::default(),
             background_jobs: false,
             jobs: Default::default(),
+            open_feedback: Default::default(),
             #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
             live_tokens: theme::live::LiveTokens::from_env(),
         };
@@ -1822,13 +1828,8 @@ impl eframe::App for PhotocraftApp {
             filter_preview_worker::discard_closed(self);
             shortcuts::handle(self, ctx);
         }
-        let arrived: Vec<(String, Vec<u8>)> =
-            self.services.inbox.as_ref().map(|q| std::mem::take(&mut *q.lock().unwrap_or_else(|e| e.into_inner()))).unwrap_or_default();
-        for (name, bytes) in arrived {
-            if let Err(e) = self.open_bytes(&name, &bytes) {
-                self.open_failed(&name, &e);
-            }
-        }
+        let arrived = self.services.inbox.as_ref().map(|q| std::mem::take(&mut *q.lock().unwrap_or_else(|e| e.into_inner()))).unwrap_or_default();
+        open_feedback::drive(self, ctx, arrived);
         // Finder double-click / Open With / Dock drops (macOS open-documents events).
         self.drain_os_events(ctx);
         // While files are dragged over the window it gets no pointer events: keep frames coming so
@@ -1889,6 +1890,9 @@ impl eframe::App for PhotocraftApp {
         let ctx = ui.ctx().clone();
         self.hover_layer = None;
         i18n::set_current(i18n::Lang::from_pref(&self.session.prefs().interface.language));
+        // Before any early return, so "Opening" is on the frame that is about to be presented
+        // and the import on the next frame does not start against a blank window.
+        open_feedback::show(self, ui.ctx());
         // Fonts registered via set_fonts only take effect next frame; named families would panic now.
         if !self.fonts_ready {
             ctx.request_repaint();

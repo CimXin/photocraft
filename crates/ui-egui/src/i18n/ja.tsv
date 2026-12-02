@@ -3859,3 +3859,9 @@ curves	Smooth	スムーズ
 	There are too many sets: delete one first.	セットが多すぎます。先に 1 つ削除してください。
 	set name	セット名
 	{set} (modified)	{set}（変更あり）
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	ドロップして開く
+	Reading {name}…	{name} を読み込んでいます…
+	Reading {count} files…	{count} 個のファイルを読み込んでいます…
+	Couldn't open {name}: {error}	{name} を開けませんでした: {error}

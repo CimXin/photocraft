@@ -3175,3 +3175,9 @@ curves	Smooth	Haluskan
 	set name	nama set
 	{set} (modified)	{set} (diubah)
 	Random	Acak
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Lepaskan untuk membuka
+	Reading {name}…	Membaca {name}…
+	Reading {count} files…	Membaca {count} berkas…
+	Couldn't open {name}: {error}	Tidak dapat membuka {name}: {error}

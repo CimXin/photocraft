@@ -3882,3 +3882,9 @@ curves	Smooth	Згладити
 	There are too many sets: delete one first.	Забагато наборів: спершу видаліть один.
 	set name	назва набору
 	{set} (modified)	{set} (змінено)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Відпустіть, щоб відкрити
+	Reading {name}…	Читання {name}…
+	Reading {count} files…	Читання файлів: {count}…
+	Couldn't open {name}: {error}	Не вдалося відкрити {name}: {error}

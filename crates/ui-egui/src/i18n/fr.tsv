@@ -3188,3 +3188,9 @@ curves	Smooth	Lisser
 	set name	nom du jeu
 	{set} (modified)	{set} (modifié)
 	Random	Aléatoire
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Déposer pour ouvrir
+	Reading {name}…	Lecture de {name}…
+	Reading {count} files…	Lecture de {count} fichiers…
+	Couldn't open {name}: {error}	Impossible d'ouvrir {name} : {error}

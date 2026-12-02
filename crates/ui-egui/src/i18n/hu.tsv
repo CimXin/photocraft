@@ -4102,3 +4102,8 @@ cameraRaw	Yellow	Sárga
 	There are too many sets: delete one first.	Túl sok készlet van: előbb töröljön egyet.
 	set name	készlet neve
 	{set} (modified)	{set} (módosítva)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Húzza ide a megnyitáshoz
+	Reading {name}…	{name} olvasása…
+	Reading {count} files…	{count} fájl olvasása…

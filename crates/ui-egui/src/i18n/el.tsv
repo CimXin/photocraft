@@ -3883,3 +3883,9 @@ curves	Smooth	Εξομάλυνση
 	There are too many sets: delete one first.	Υπάρχουν πάρα πολλά σύνολα: διαγράψτε πρώτα ένα.
 	set name	όνομα συνόλου
 	{set} (modified)	{set} (τροποποιημένο)
+
+# Web file-open progress (drag-and-drop and File › Open)
+	Drop to open	Αποθέστε για άνοιγμα
+	Reading {name}…	Ανάγνωση του {name}…
+	Reading {count} files…	Ανάγνωση {count} αρχείων…
+	Couldn't open {name}: {error}	Δεν ήταν δυνατό το άνοιγμα του {name}: {error}
