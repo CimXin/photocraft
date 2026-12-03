@@ -49,4 +49,15 @@ mod tests {
         assert!(html.contains("animation: photocraft-stalled"), "the hint appears after a delay");
         assert!(!html.contains("<script"), "trunk injects the generated loader; the page has no script of its own");
     }
+
+    /// Drop and File › Open stamp stages from the shell. `std::time::Instant::now` panics on
+    /// `wasm32-unknown-unknown` (`time not implemented on this platform`) before any log line.
+    #[test]
+    fn file_open_stamps_do_not_use_std_instant() {
+        let src = include_str!("web.rs");
+        assert!(!src.contains("std::time::Instant"), "stamp accepts and reads with open_feedback::monotonic_now; the standard instant panics in the browser");
+        assert!(!src.contains("SystemTime::now"), "file-open timings must not call SystemTime::now");
+        assert!(!src.contains("Instant::now()"), "the shell uses open_feedback::monotonic_now, not Instant::now");
+        assert_eq!(src.matches("open_feedback::monotonic_now()").count(), 4, "accept and read, for a drop and for File › Open");
+    }
 }

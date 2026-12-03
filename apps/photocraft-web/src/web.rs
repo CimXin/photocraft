@@ -327,11 +327,12 @@ impl eframe::App for WebShell {
             let ctx = ctx.clone();
             // Accept before the async read, so this frame can paint "Reading" while the bytes load.
             let name = f.path().file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "dropped".into());
-            let accepted = std::time::Instant::now();
+            // The standard instant panics on this target ("time not implemented on this platform").
+            let accepted = open_feedback::monotonic_now();
             open_feedback::log_accepted(OpenSource::Drop, &name);
             let id = open_feedback::begin_reading(&reading, &name);
             wasm_bindgen_futures::spawn_local(async move {
-                let read_at = std::time::Instant::now();
+                let read_at = open_feedback::monotonic_now();
                 match f.bytes_async().await {
                     Ok(bytes) => {
                         let read_ms = read_at.elapsed().as_millis();
@@ -408,12 +409,13 @@ async fn queue_opened_files(
     }
     for file in files {
         let name = file.file_name();
-        let accepted = std::time::Instant::now();
+        // Same clock as a drop. The standard instant panics on this target.
+        let accepted = open_feedback::monotonic_now();
         open_feedback::log_accepted(OpenSource::Open, &name);
         let id = open_feedback::begin_reading(reading, &name);
         // Yield to the window before this file's bytes come back, including a fast read.
         wake.wake();
-        let read_at = std::time::Instant::now();
+        let read_at = open_feedback::monotonic_now();
         let bytes = file.read().await;
         let read_ms = read_at.elapsed().as_millis();
         open_feedback::log_read(&name, bytes.len(), read_ms);

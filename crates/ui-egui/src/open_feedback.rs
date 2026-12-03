@@ -20,13 +20,29 @@
 //! `source` is `drop` or `open`. `duration_ms` / `read_ms` / `import_ms` are that stage.
 //! `total_ms` is from accept to the terminal line. A read that never reaches import omits
 //! `import_ms`. File names and errors are Rust debug strings, so a line stays one line.
+//!
+//! Stamps come from [`monotonic_now`]. The standard instant panics on
+//! `wasm32-unknown-unknown` (`time not implemented on this platform`), which aborted a drop
+//! or File › Open as soon as the page tried to record `stage=accepted`.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
 
 use crate::theme::Tokens;
 use crate::{PhotocraftApp, i18n};
+
+/// Monotonic instant for file-open stage timings.
+///
+/// Native builds use the standard library instant: `web_time` re-exports it and pulls in no
+/// extra crates. On `wasm32-unknown-unknown`, `std::time::Instant::now` panics with
+/// "time not implemented on this platform". There this is `performance.now()`.
+pub use web_time::Instant;
+
+/// Now, for a file-open stage stamp. The browser shell and [`pump`] share this so a drop,
+/// a File › Open and the import all measure with the same clock.
+pub fn monotonic_now() -> Instant {
+    Instant::now()
+}
 
 /// Where a web open came from. `source=` in the accepted console line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -226,7 +242,7 @@ fn pump(app: &mut PhotocraftApp) {
     }
     app.open_feedback.painted = false;
     let Some(file) = app.open_feedback.queue.pop_front() else { return };
-    let started = Instant::now();
+    let started = monotonic_now();
     let result = app.open_bytes(&file.name, &file.bytes);
     let import_ms = started.elapsed().as_millis();
     let total_ms = file.accepted.elapsed().as_millis();
@@ -345,7 +361,7 @@ mod tests {
     }
 
     fn file(name: &str, bytes: &[u8]) -> DeliveredFile {
-        DeliveredFile { name: name.to_string(), bytes: bytes.to_vec(), source: OpenSource::Drop, accepted: Instant::now(), read_ms: 7 }
+        DeliveredFile { name: name.to_string(), bytes: bytes.to_vec(), source: OpenSource::Drop, accepted: monotonic_now(), read_ms: 7 }
     }
 
     fn input(size: egui::Vec2) -> egui::RawInput {
@@ -505,5 +521,118 @@ mod tests {
         let drawn = texts(&output);
         output.drop_without_applying_deltas();
         assert!(drawn.iter().any(|text| text.contains("拖放到此处打开")), "{drawn:?}");
+    }
+
+    /// The same arithmetic the drop handler, File › Open and [`pump`] log. It has to return on
+    /// `wasm32-unknown-unknown`: `std::time::Instant::now` panics there before a stage line.
+    #[test]
+    fn stage_clock_reports_durations_for_each_log_field() {
+        let accepted = monotonic_now();
+        let read_at = monotonic_now();
+        let read_ms = read_at.elapsed().as_millis();
+        let started = monotonic_now();
+        let import_ms = started.elapsed().as_millis();
+        let total_ms = accepted.elapsed().as_millis();
+        assert!(read_ms <= total_ms);
+        assert!(import_ms <= total_ms);
+        assert!(total_ms < 60_000, "stage clock returned {total_ms} ms");
+        let opened = opened_line("photo.psd", read_ms, import_ms, total_ms);
+        assert!(opened.contains(&format!("read_ms={read_ms}")));
+        assert!(opened.contains(&format!("import_ms={import_ms}")));
+        assert!(opened.contains(&format!("total_ms={total_ms}")));
+        let failed = failed_line("photo.psd", read_ms, None, total_ms, "couldn't read dropped file");
+        assert!(failed.contains(&format!("read_ms={read_ms}")));
+        assert!(failed.contains(&format!("total_ms={total_ms}")));
+        assert!(!failed.contains("import_ms"));
+    }
+
+    /// A comment may name the panicking call. The guard looks at code.
+    #[test]
+    fn std_instant_detector_ignores_comments_and_duration() {
+        let noted = "// std::time::Instant::now panics on wasm32-unknown-unknown\npub use web_time::Instant;\nlet t = Instant::now();\n";
+        let code = code_without_comments(noted);
+        assert!(!mentions_std_instant(&code), "{code}");
+        assert!(!mentions_std_instant("std::time::Duration::from_millis(16)"));
+        assert!(mentions_std_instant("let t = std::time::Instant::now();"));
+        assert!(mentions_std_instant("use std::time::Instant;"));
+        assert!(mentions_std_instant("use std::time::{Duration, Instant};"));
+        assert!(!mentions_std_instant("use web_time::Instant;\nlet t = Instant::now();"));
+    }
+
+    /// Drop, File › Open and import must not call the standard instant. That call compiles for
+    /// wasm32 and panics at runtime, so `cargo check --target wasm32-unknown-unknown` stays green
+    /// while the page dies on the first dropped file.
+    #[test]
+    fn file_open_stages_do_not_call_the_unsupported_clock() {
+        let ui = code_without_comments(production_source(include_str!("open_feedback.rs")));
+        assert!(!mentions_std_instant(&ui), "open_feedback timings must use web_time::Instant\n{ui}");
+        assert!(ui.contains("web_time::Instant"), "the file-open instant is web_time::Instant");
+        assert!(ui.contains("fn monotonic_now"), "stamps go through monotonic_now");
+        assert_eq!(ui.matches("Instant::now()").count(), 1, "only monotonic_now calls Instant::now\n{ui}");
+
+        let web = code_without_comments(include_str!("../../../apps/photocraft-web/src/web.rs"));
+        assert!(!mentions_std_instant(&web), "the browser shell must stamp with open_feedback::monotonic_now\n{web}");
+        assert!(!web.contains("SystemTime::now"), "file-open timings must not call SystemTime::now");
+        assert!(!web.contains("Instant::now()"));
+        assert_eq!(web.matches("open_feedback::monotonic_now()").count(), 4, "accept and read, for a drop and for File › Open");
+    }
+
+    fn production_source(src: &str) -> &str {
+        src.split_once("#[cfg(test)]").map(|(prod, _)| prod).unwrap_or(src)
+    }
+
+    fn mentions_std_instant(code: &str) -> bool {
+        if code.contains("std::time::Instant") {
+            return true;
+        }
+        // `use std::time::{Duration, Instant}` does not contain the path `std::time::Instant`.
+        code.split("use std::time::").skip(1).any(|rest| {
+            let Some(rest) = rest.strip_prefix('{') else { return false };
+            let inside = rest.split('}').next().unwrap_or("");
+            inside.split(',').any(|name| name.trim() == "Instant")
+        })
+    }
+
+    /// `//` and `/* */` removed, strings kept, so a note that names the panicking call is not a hit.
+    fn code_without_comments(src: &str) -> String {
+        let mut out = String::with_capacity(src.len());
+        let mut chars = src.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '/' if chars.peek() == Some(&'/') => {
+                    chars.next();
+                    for n in chars.by_ref() {
+                        if n == '\n' {
+                            out.push('\n');
+                            break;
+                        }
+                    }
+                }
+                '/' if chars.peek() == Some(&'*') => {
+                    chars.next();
+                    while let Some(n) = chars.next() {
+                        if n == '*' && chars.peek() == Some(&'/') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                '"' => {
+                    out.push('"');
+                    while let Some(n) = chars.next() {
+                        out.push(n);
+                        if n == '\\' {
+                            if let Some(escaped) = chars.next() {
+                                out.push(escaped);
+                            }
+                        } else if n == '"' {
+                            break;
+                        }
+                    }
+                }
+                _ => out.push(c),
+            }
+        }
+        out
     }
 }
