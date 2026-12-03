@@ -35,6 +35,10 @@ eframe = { workspace = true, features = ["wgpu", "accesskit"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 log = { workspace = true }
+# File-open stage timings. The standard instant panics on wasm32-unknown-unknown
+# ("time not implemented on this platform"). web-time is that instant on native
+# and performance.now() in the browser; egui already links the same crate.
+web-time = "1.1"
 base64 = "0.22"
 # Inflating the translation catalogs, stored deflated (build.rs); already linked through photocraft-io.
 flate2 = { workspace = true }
